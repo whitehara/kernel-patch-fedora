@@ -10,6 +10,11 @@
 判定ロジック:
 - セクションのテキスト行(`##`/コメント/空行)以外、行頭 `kernel-` で始まる行を NVR とみなす。
 
+## 2026-12-01 (7.3.7: glitched-base の mm/page_alloc.c ハンク(can_retry_reserves の初期化子削除で文脈変更)と、handheld の net/bluetooth/hci_sync.c(hci_update_accept_list_sync が params 配列コピー方式に書き換えられたため suspend 時 accept list 除去チェックを新ループへ手移植、上流 CachyOS 版も 7.3.7 に適用不可)を 7.3.7 に合わせ修正。自動チェック(03:49)は Koji 登録前で「新規なし」だったため手動で kernel-mock.sh -t(8並列) / 全3NVR×9フィーチャー成功)
+kernel-7.3.7-100.fc43
+kernel-7.3.7-200.fc44
+kernel-7.3.7-300.fc45
+
 ## 2026-11-24 (7.3.6: aufs の include/linux/fs/super_types.h ハンク(struct super_dev 追加で末尾文脈変更)と handheld の btusb.c→btusb_main.c(ファイル名変更)・dcn32_hwseq.c(dpp_base→dpp)を 7.3.6 に合わせ修正。auto-check.sh を NUM_PARALLEL=8 に戻し(pool 100G 拡張済み、8並列で pool 最大約58%)、コメント更新。自動チェック(03:35)は Koji 登録前で「新規なし」だったため手動で kernel-mock.sh -t / 全3NVR×9フィーチャー成功)
 kernel-7.3.6-100.fc43
 kernel-7.3.6-200.fc44
