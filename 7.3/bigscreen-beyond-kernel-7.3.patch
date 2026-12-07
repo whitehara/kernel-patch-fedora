@@ -251,8 +251,8 @@ diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_connector.c b/drive
 --- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_connector.c
 +++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_connector.c
 @@ -983,6 +983,11 @@
- 
- 	stream->output_color_space = amdgpu_dm_get_output_color_space(timing_out, connector_state);
+ 	stream->output_color_space = amdgpu_dm_get_output_color_space(timing_out, connector_state,
+ 								      stream->signal);
  	stream->content_type = get_output_content_type(connector_state);
 +
 +	/* DisplayID Type VII pass-through timings. */
