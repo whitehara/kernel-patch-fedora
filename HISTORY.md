@@ -10,6 +10,10 @@
 判定ロジック:
 - セクションのテキスト行(`##`/コメント/空行)以外、行頭 `kernel-` で始まる行を NVR とみなす。
 
+## 2026-12-15 (7.3.9: handheld の net/bluetooth/hci_sync.c ハンク(hci_update_accept_list_sync に `bool resolve = true;` が追加され文脈変更)を修正、上流 CachyOS 版も 7.3.9 に適用不可。自動チェック(03:31)は worktree 作成失敗(/home の容量不足とみられる)のため手動で kernel-mock.sh -t。fc44 の 2 フィーチャーは chroot 準備中の dnf5 upgrade 失敗で再実行 / 全2NVR×9フィーチャー成功)
+kernel-7.3.9-200.fc44
+kernel-7.3.9-300.fc45
+
 ## 2026-12-07 (7.3.8: glitched-base の mm/page_alloc.c ハンク(fail/got_pg 周辺に check_retry_zonelist 追加)、add-gamesir-cyclone2 の xpad.c 末尾文脈、bigscreen-beyond の amdgpu_dm_connector.c 文脈を 7.3.8 に合わせ修正。fc43 の 7.3.8 は Koji にビルドが無いため対象外。kernel-mock.sh -t(4並列) / 全2NVR×9フィーチャー成功)
 kernel-7.3.8-200.fc44
 kernel-7.3.8-300.fc45
