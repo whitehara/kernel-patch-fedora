@@ -16558,8 +16558,9 @@ index 25bd9da9cda0..2fff572c3d75 100644
  	[ALC269_FIXUP_LIMIT_INT_MIC_BOOST_MUTE_LED] = {
  		.type = HDA_FIXUP_FUNC,
  		.v.func = alc269_fixup_limit_int_mic_boost,
-@@ -5830,6 +5878,14 @@ static const struct hda_fixup alc269_fixups[] = {
- 			{ 0x1b, 0x90170152 } /* use as internal speaker (back) */
+@@ -5830,7 +5878,15 @@ static const struct hda_fixup alc269_fixups[] = {
+ 			{ 0x1b, 0x90170152 }, /* use as internal speaker (back) */
+ 			{ }
  		}
  	},
 +	[ALC269_FIXUP_DMI_MATCH] = {

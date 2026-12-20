@@ -52,7 +52,7 @@ diff --git a/drivers/gpu/drm/drm_edid.c b/drivers/gpu/drm/drm_edid.c
 index e2e85345aa9a..6e42e55b41f9 100644
 --- a/drivers/gpu/drm/drm_edid.c
 +++ b/drivers/gpu/drm/drm_edid.c
-@@ -6524,8 +6524,8 @@ static void drm_get_monitor_range(struct drm_connector *connector,
+@@ -6598,8 +6598,8 @@ static void drm_get_monitor_range(struct
  		    info->monitor_range.min_vfreq, info->monitor_range.max_vfreq);
  }
  
@@ -63,7 +63,7 @@ index e2e85345aa9a..6e42e55b41f9 100644
  {
  	struct displayid_vesa_vendor_specific_block *vesa =
  		(struct displayid_vesa_vendor_specific_block *)block;
-@@ -6541,7 +6541,7 @@ static void drm_parse_vesa_mso_data(struct drm_connector *connector,
+@@ -6615,7 +6615,7 @@ static void drm_parse_vesa_mso_data(stru
  	if (oui(vesa->oui[0], vesa->oui[1], vesa->oui[2]) != VESA_IEEE_OUI)
  		return;
  
@@ -72,7 +72,7 @@ index e2e85345aa9a..6e42e55b41f9 100644
  		drm_dbg_kms(connector->dev,
  			    "[CONNECTOR:%d:%s] Unexpected VESA vendor block size\n",
  			    connector->base.id, connector->name);
-@@ -6564,28 +6564,40 @@ static void drm_parse_vesa_mso_data(struct drm_connector *connector,
+@@ -6638,28 +6638,40 @@ static void drm_parse_vesa_mso_data(stru
  		break;
  	}
  
@@ -126,7 +126,7 @@ index e2e85345aa9a..6e42e55b41f9 100644
  {
  	const struct displayid_block *block;
  	struct displayid_iter iter;
-@@ -6593,7 +6605,7 @@ static void drm_update_mso(struct drm_connector *connector,
+@@ -6667,7 +6679,7 @@ static void drm_update_mso(struct drm_co
  	displayid_iter_edid_begin(drm_edid, &iter);
  	displayid_iter_for_each(block, &iter) {
  		if (block->tag == DATA_BLOCK_2_VENDOR_SPECIFIC)
@@ -135,7 +135,7 @@ index e2e85345aa9a..6e42e55b41f9 100644
  	}
  	displayid_iter_end(&iter);
  }
-@@ -6630,6 +6642,7 @@ static void drm_reset_display_info(struct drm_connector *connector)
+@@ -6704,6 +6716,7 @@ static void drm_reset_display_info(struc
  	info->mso_stream_count = 0;
  	info->mso_pixel_overlap = 0;
  	info->max_dsc_bpp = 0;
@@ -143,7 +143,7 @@ index e2e85345aa9a..6e42e55b41f9 100644
  
  	kfree(info->vics);
  	info->vics = NULL;
-@@ -6828,7 +6841,7 @@ static void update_display_info(struct drm_connector *connector,
+@@ -6878,7 +6891,7 @@ static void update_display_info(struct d
  	if (edid->features & DRM_EDID_FEATURE_RGB_YCRCB422)
  		info->color_formats |= BIT(DRM_OUTPUT_COLOR_FORMAT_YCBCR422);
  
@@ -152,37 +152,36 @@ index e2e85345aa9a..6e42e55b41f9 100644
  
  out:
  	if (drm_edid_has_internal_quirk(connector, EDID_QUIRK_NON_DESKTOP)) {
-@@ -6784,7 +6797,8 @@ static void update_display_info(struct drm_connector *connector,
- 
- static struct drm_display_mode *drm_mode_displayid_detailed(struct drm_device *dev,
- 							    const struct displayid_detailed_timings_1 *timings,
--							    bool type_7)
-+							    bool type_7,
-+							    int rev)
- {
- 	struct drm_display_mode *mode;
- 	unsigned int pixel_clock = (timings->pixel_clock[0] |
-@@ -6805,6 +6819,10 @@ static struct drm_display_mode *drm_mode_displayid_detailed(struct drm_device *d
+@@ -6930,6 +6943,10 @@ static struct drm_display_mode *drm_mode
  	if (!mode)
  		return NULL;
  
-+	if (type_7 && FIELD_GET(DISPLAYID_BLOCK_REV, rev) >= 1)
++	if (type_7 && FIELD_GET(DISPLAYID_BLOCK_REV, block_rev) >= 1)
 +		mode->dsc_passthrough_timings_support =
-+			!!(rev & DISPLAYID_BLOCK_PASSTHROUGH_TIMINGS_SUPPORT);
++			!!(block_rev & DISPLAYID_BLOCK_PASSTHROUGH_TIMINGS_SUPPORT);
 +
  	/* resolution is kHz for type VII, and 10 kHz for type I */
  	mode->clock = type_7 ? pixel_clock : pixel_clock * 10;
  	mode->hdisplay = hactive;
-@@ -6846,7 +6864,7 @@ static int add_displayid_detailed_1_modes(struct drm_connector *connector,
- 	for (i = 0; i < num_timings; i++) {
+@@ -6948,7 +6965,7 @@ static struct drm_display_mode *drm_mode
+ 	mode->type = DRM_MODE_TYPE_DRIVER;
+ 
+ 	/* Type VII block revision 2+ uses bit 7 for YCbCr 4:2:0, not preferred */
+-	if ((!type_7 || block_rev < 2) && (timings->flags & 0x80))
++	if ((!type_7 || FIELD_GET(DISPLAYID_BLOCK_REV, block_rev) < 2) && (timings->flags & 0x80))
+ 		mode->type |= DRM_MODE_TYPE_PREFERRED;
+ 	drm_mode_set_name(mode);
+ 
+@@ -6973,7 +6990,7 @@ static int add_displayid_detailed_1_mode
  		struct displayid_detailed_timings_1 *timings = &det->timings[i];
  
--		newmode = drm_mode_displayid_detailed(connector->dev, timings, type_7);
-+		newmode = drm_mode_displayid_detailed(connector->dev, timings, type_7, block->rev);
+ 		newmode = drm_mode_displayid_detailed(connector->dev, timings, type_7,
+-						      block->rev & 0x7);
++						      block->rev);
  		if (!newmode)
  			continue;
  
-@@ -6893,7 +6911,8 @@ static int add_displayid_formula_modes(struct drm_connector *connector,
+@@ -7020,7 +7037,8 @@ static int add_displayid_formula_modes(s
  	struct drm_display_mode *newmode;
  	int num_modes = 0;
  	bool type_10 = block->tag == DATA_BLOCK_2_TYPE_10_FORMULA_TIMING;
