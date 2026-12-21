@@ -1,12 +1,14 @@
 #!/bin/bash
-# Koji から未テストの kernel ビルド候補を洗い出す。テストは実行しない(Koji への問い合わせのみ)。
+# Lists untested kernel build candidates on Koji. Runs no tests (it only queries Koji).
 #
-# 使い方: koji-candidates.sh [-H HISTORY.md のパス] [-S 系列ディレクトリの親]
+# Usage: koji-candidates.sh [-H path to HISTORY.md] [-S parent of the series directories]
 # stdout: "CANDIDATE: <NVR>" / "EXCLUDE(stale, series max tested=X): <NVR>"
-# 終了コード: 0=正常(候補の有無は問わない) / 1=引数・ローカル入力の問題 / 2=koji の失敗・タイムアウト・出力が空
+# Exit codes: 0=ok (with or without candidates) / 1=bad arguments or local input / 2=koji failed, timed out or
+#             returned nothing
 #
-# 系列内で HISTORY.md に記録済みの最大 X.Y.Z 未満のビルドは、その系列の旧実績(誤検出)として stale 扱いにする。
-# koji list-builds の出力が古い順であることを前提に、fc ごとに末尾を最新とみなす。
+# Within a series, builds older than the highest X.Y.Z recorded in HISTORY.md are treated as stale (old results
+# that would be false positives).
+# Assumes koji list-builds prints oldest first, so the last line per fc is taken as the latest.
 
 set -o pipefail
 

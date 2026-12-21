@@ -1,28 +1,29 @@
 #!/bin/bash
-# Koji の新ビルド候補を検出し、専用 git worktree 内で kernel-mock.sh -t(パッチ適用テスト)を実行して
-# 結果を results/autocheck/ に記録・通知する。定期実行(systemd user timer 等)用。
+# Detects new kernel build candidates on Koji, runs kernel-mock.sh -t (patch application test) in a dedicated
+# git worktree, then records and reports the result under results/autocheck/. Meant for periodic runs
+# (systemd user timer etc.).
 #
-# 自動化の範囲はテストと通知まで。HISTORY.md 更新・commit・tag・push は行わない(リリースは人が判断する)。
-# テスト対象はローカル main にコミット済みの内容(専用 worktree を main から作る)。メインのワーキングツリーと
-# HEAD には一切触れない。
+# Automation stops at testing and reporting. It never edits HISTORY.md, commits, tags or pushes (releasing is a
+# human decision). What gets tested is what is committed on the local main (the dedicated worktree is created
+# from main). The main working tree and HEAD are never touched.
 #
-# 使い方: auto-check.sh [--dry-run] [--only NVR] [-H HISTORY.md] [--forget NVR]
-#   --dry-run       排他・候補抽出・状態フィルタ・worktree 作成までを行い、対象を表示して終了(mock 起動なし、
-#                   state.tsv / last-run.txt / 通知なし)
-#   --only NVR      状態フィルタと Koji 問い合わせを行わず、指定 NVR だけをテストする
-#   -H HISTORY.md   koji-candidates.sh に渡す HISTORY.md(テスト用)
-#   --forget NVR    state.tsv に reset 行を追記して終了(未テスト扱いに戻す)
+# Usage: auto-check.sh [--dry-run] [--only NVR] [-H HISTORY.md] [--forget NVR]
+#   --dry-run       lock, extract candidates, filter by state and create the worktree, then print the targets and
+#                   exit (no mock run, no state.tsv / last-run.txt / notification)
+#   --only NVR      test only the given NVR, without state filtering or a Koji query
+#   -H HISTORY.md   HISTORY.md passed to koji-candidates.sh (for testing)
+#   --forget NVR    append a reset line to state.tsv and exit (treat the NVR as untested again)
 #
-# 終了コード: 0=新規なし/全 passed  1=failed あり  2=koji-error/infra error
-#            3=busy または延期  64=使い方の誤り
+# Exit codes: 0=nothing new / all passed  1=some failed  2=koji-error / infra error
+#             3=busy or deferred  64=usage error
 #
-# 状態は results/autocheck/state.tsv(追記専用): <ISO8601>\t<NVR>\t<STATUS>\t<main の SHA>\t<RUNID>
-# STATUS: testing / passed / failed / error / aborted / reset。NVR の現在状態はその NVR の最終行。
-# 通知: last-run.txt(毎回上書き)。webhook は ~/.config/kernel-autocheck/env に DISCORD_WEBHOOK_URL が
-# あるときだけ送る。
+# State is kept in results/autocheck/state.tsv (append only): <ISO8601>\t<NVR>\t<STATUS>\t<SHA of main>\t<RUNID>
+# STATUS: testing / passed / failed / error / aborted / reset. The last line of an NVR is its current state.
+# Reporting: last-run.txt (overwritten every time). A webhook is sent only when DISCORD_WEBHOOK_URL is set in
+# ~/.config/kernel-autocheck/env.
 #
-# kernel-mock.sh は NVR ごとに 1 回ずつ呼ぶ。SRPM ダウンロード失敗などは failed_tests.log に出ないため、
-# NVR 単位で終了コードを見ないと passed と取り違えるため。
+# kernel-mock.sh is called once per NVR: failures such as an SRPM download error do not show up in
+# failed_tests.log, so without checking the exit code per NVR they would be mistaken for passed.
 
 set -o pipefail
 
@@ -41,7 +42,7 @@ NVR_RE='^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.fc[0-9]+$'
 KEEP_RUNS=30
 
 usage() {
-    sed -n '/^# 使い方/,/^# 状態は/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+    sed -n '/^# Usage:/,/^# State is kept/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
 }
 
 DRY_RUN=false
@@ -97,13 +98,13 @@ state_append() {
     fi
 }
 
-# 出力: "<status>\t<sha>"(記録なしなら何も出さない)
+# Prints "<status>\t<sha>" (nothing if there is no record)
 state_last() {
     [ -f "$STATE" ] || return 0
     awk -F'\t' -v n="$1" '$2 == n { s = $3; h = $4 } END { if (s != "") print s "\t" h }' "$STATE"
 }
 
-# 最後の reset/passed/failed/error 行より後の aborted 行数
+# Number of aborted lines after the last reset/passed/failed/error line
 aborted_streak() {
     if [ ! -f "$STATE" ]; then echo 0; return; fi
     awk -F'\t' -v n="$1" '
@@ -121,31 +122,31 @@ notify() {
     url=$(. "$ENV_FILE" >/dev/null 2>&1; printf '%s' "${DISCORD_WEBHOOK_URL:-}")
     [ -n "$url" ] || return 0
     body=$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps({"content": sys.stdin.read()[:1900]}))') || return 0
-    # URL は argv に出さない(ps で見えるため)
+    # Keep the URL out of argv (it would be visible in ps)
     if ! printf 'url = "%s"\n' "$url" \
          | curl -fsS -m 30 -K - -H 'Content-Type: application/json' -d "$body" >/dev/null 2>&1; then
         echo "WARNING: webhook POST failed" >&2
     fi
 }
 
-# write_last_run <結果> <次のアクション>
+# write_last_run <result> <next action>
 write_last_run() {
     $DRY_RUN && return 0
     local tmp="$LAST_RUN.tmp.$$" n
     {
-        echo "日時: $(now_iso)"
+        echo "Date: $(now_iso)"
         echo "RUNID: $RUNID"
-        echo "結果: $1"
-        echo "対象NVR: ${TARGETS[*]:-なし}"
+        echo "Result: $1"
+        echo "Target NVRs: ${TARGETS[*]:-none}"
         for n in "${TARGETS[@]}"; do
             [ -n "${RESULT[$n]}" ] && echo "  $n: ${RESULT[$n]}"
         done
-        [ -d "$RUN_DIR" ] && echo "ログ: $RUN_DIR"
-        echo "次のアクション: $2"
-        [ ${#DEFERRED[@]} -gt 0 ] && echo "延期(mock 実行中): ${DEFERRED[*]}"
-        [ ${#ATTENTION[@]} -gt 0 ] && echo "要確認(aborted 連続): ${ATTENTION[*]}"
-        [ ${#WAITING_RELEASE[@]} -gt 0 ] && echo "リリース待ち(passed・HISTORY.md 未記載): ${WAITING_RELEASE[*]}"
-        [ ${#WAITING_FIX[@]} -gt 0 ] && echo "修正待ち(failed・main 未更新): ${WAITING_FIX[*]}"
+        [ -d "$RUN_DIR" ] && echo "Log: $RUN_DIR"
+        echo "Next action: $2"
+        [ ${#DEFERRED[@]} -gt 0 ] && echo "Deferred (mock running): ${DEFERRED[*]}"
+        [ ${#ATTENTION[@]} -gt 0 ] && echo "Needs attention (aborted repeatedly): ${ATTENTION[*]}"
+        [ ${#WAITING_RELEASE[@]} -gt 0 ] && echo "Awaiting release (passed, not in HISTORY.md): ${WAITING_RELEASE[*]}"
+        [ ${#WAITING_FIX[@]} -gt 0 ] && echo "Awaiting fix (failed, main unchanged): ${WAITING_FIX[*]}"
         true
     } > "$tmp"
     mv -f "$tmp" "$LAST_RUN" || echo "WARNING: cannot write $LAST_RUN" >&2
@@ -157,18 +158,18 @@ summary_text() {
     for n in "${TARGETS[@]}"; do
         [ -n "${RESULT[$n]}" ] && echo "  $n: ${RESULT[$n]}"
     done
-    [ ${#DEFERRED[@]} -gt 0 ] && echo "延期(mock 実行中): ${DEFERRED[*]}"
-    [ ${#ATTENTION[@]} -gt 0 ] && echo "要確認(aborted 連続): ${ATTENTION[*]}"
+    [ ${#DEFERRED[@]} -gt 0 ] && echo "Deferred (mock running): ${DEFERRED[*]}"
+    [ ${#ATTENTION[@]} -gt 0 ] && echo "Needs attention (aborted repeatedly): ${ATTENTION[*]}"
     return 0
 }
 
-# コマンドラインの先頭が kernel-mock.sh のものだけ(文字列を含むだけの別プロセスは除く)
+# Match only command lines that start with kernel-mock.sh (not processes that merely contain the string)
 manual_mock_running() {
     pgrep -f '^(/bin/bash |/usr/bin/bash |bash )?[^ ]*kernel-mock\.sh( |$)' >/dev/null
 }
 
-# root 所有の mock 本体は、ユーザー側の mock ラッパー(comm=mock)が TERM で死んだ後も数秒残る。
-# コマンドライン先頭が「<...>/python3 -tt <...>/libexec/mock/mock 」のものだけ(文字列を含むだけの別プロセスは除く)
+# The root-owned mock backend survives a few seconds after the user-side wrapper (comm=mock) dies on TERM.
+# Match only command lines starting with "<...>/python3 -tt <...>/libexec/mock/mock " (not mere substrings)
 mock_backend_running() {
     pgrep -f '^[^ ]*/python3 -tt [^ ]*/libexec/mock/mock ' >/dev/null
 }
@@ -180,7 +181,7 @@ is_busy() {
     return 1
 }
 
-# filter_targets <状態を書くか true|false>。入力: $CANDIDATES。出力: TARGETS ATTENTION WAITING_*
+# filter_targets <write state: true|false>. Input: $CANDIDATES. Output: TARGETS ATTENTION WAITING_*
 filter_targets() {
     local write=$1 nvr status sha streak
     TARGETS=(); ATTENTION=(); WAITING_RELEASE=(); WAITING_FIX=()
@@ -249,8 +250,8 @@ cleanup() {
             fi
         done
         if $ABORT_MARKED; then
-            write_last_run "中断" "自動テストが中断された(aborted)。次回の自動実行で再試行される。mock のプロセスが残っていれば終了を待つ"
-            notify "$(summary_text '中断(aborted)')"
+            write_last_run "interrupted" "The automatic test was interrupted (aborted). It is retried on the next run. If mock processes remain, wait for them to exit"
+            notify "$(summary_text 'interrupted (aborted)')"
         fi
     fi
     remove_worktree
@@ -262,13 +263,13 @@ cleanup() {
     exit $rc
 }
 
-# run_one <NVR>: RESULT[<NVR>] に passed / failed / error を入れる
+# run_one <NVR>: sets RESULT[<NVR>] to passed / failed / error
 run_one() {
     local nvr=$1 rc failed=false
     printf '%s\n#EOF\n' "$nvr" > "$WT/build-script/support-vers"
     mkdir -p "$WT/results"
     rm -f "$WT/results/failed_tests.log"
-    # 状態を記録できないままテスト(数時間)を回すと、毎回再テストしてしまう
+    # Running an hours-long test without being able to record state would retest it every time
     if ! state_append "$nvr" testing; then
         RESULT[$nvr]=error
         echo "=== $(now_iso) skip $nvr: cannot record state ===" >> "$RUN_LOG"
@@ -276,10 +277,10 @@ run_one() {
     fi
     echo "=== $(now_iso) start $nvr ===" >> "$RUN_LOG"
 
-    # 出力は run.log にだけ残す(全量を journal に流さない)
+    # Output goes to run.log only (do not flood the journal)
     setsid -w bash -c 'cd "$1/build-script" || exit 1
                        set -o pipefail
-                       # mock の LVM pool は 100G(メタデータ 300M)に拡張済み。旧 50G では 8 並列で 90% を超えたため 5 並列にしていたが 8 に戻した
+                       # The mock LVM pool is now 100G (300M metadata). With 50G, 8 parallel jobs exceeded 90%, so 5 was used; back to 8
                        NUM_PARALLEL=8 nice -n 19 ionice -c3 ./kernel-mock.sh -t 2>&1 | tee -a "$2" >/dev/null' _ "$WT" "$RUN_LOG" &
     TEST_PID=$!
     wait "$TEST_PID"
@@ -348,7 +349,7 @@ else
     KC_RC=$?
     if [ "$KC_RC" -ne 0 ]; then
         if [ "$KC_RC" -eq 2 ]; then KIND=koji-error; else KIND="infra-error(koji-candidates.sh rc=$KC_RC)"; fi
-        write_last_run "$KIND" "Koji 取得失敗。次回の自動実行で再試行される。続く場合は koji の疎通を確認"
+        write_last_run "$KIND" "Failed to query Koji. It is retried on the next run. If it persists, check connectivity to koji"
         notify "$(summary_text "$KIND")"
         echo "$KIND"
         exit 2
@@ -366,8 +367,8 @@ fi
 
 busy_exit() {
     if [ ${#TARGETS[@]} -gt 0 ]; then
-        write_last_run "延期" "手動の kernel-mock.sh / mock が実行中のため延期。終了後の次回自動実行でテストされる"
-        notify "$(summary_text '延期(mock 実行中)')"
+        write_last_run "deferred" "Deferred because a manual kernel-mock.sh / mock is running. Tested on the next run after it finishes"
+        notify "$(summary_text 'deferred (mock running)')"
     fi
     echo "busy: kernel-mock.sh / mock is running (targets: ${TARGETS[*]:-none})"
     exit 3
@@ -376,21 +377,21 @@ busy_exit() {
 $BUSY && busy_exit
 
 if [ ${#TARGETS[@]} -eq 0 ]; then
-    write_last_run "新規なし" "対応不要"
-    [ ${#ATTENTION[@]} -gt 0 ] && notify "$(summary_text '要確認(aborted 連続)')"
-    echo "新規なし"
-    [ ${#ATTENTION[@]} -gt 0 ] && echo "要確認(aborted 連続): ${ATTENTION[*]}"
-    [ ${#WAITING_RELEASE[@]} -gt 0 ] && echo "リリース待ち(passed・HISTORY.md 未記載): ${WAITING_RELEASE[*]}"
-    [ ${#WAITING_FIX[@]} -gt 0 ] && echo "修正待ち(failed・main 未更新): ${WAITING_FIX[*]}"
+    write_last_run "nothing new" "No action needed"
+    [ ${#ATTENTION[@]} -gt 0 ] && notify "$(summary_text 'needs attention (aborted repeatedly)')"
+    echo "nothing new"
+    [ ${#ATTENTION[@]} -gt 0 ] && echo "Needs attention (aborted repeatedly): ${ATTENTION[*]}"
+    [ ${#WAITING_RELEASE[@]} -gt 0 ] && echo "Awaiting release (passed, not in HISTORY.md): ${WAITING_RELEASE[*]}"
+    [ ${#WAITING_FIX[@]} -gt 0 ] && echo "Awaiting fix (failed, main unchanged): ${WAITING_FIX[*]}"
     exit 0
 fi
 
-# koji 問い合わせ(最大 15 分)の間に手動の mock が始まっていないか再確認する
+# Check again that no manual mock started during the Koji query (up to 15 minutes)
 is_busy && busy_exit
 
 if ! setup_worktree; then
-    write_last_run "infra-error" "worktree 作成に失敗($WT)。git worktree prune 後に再実行"
-    notify "$(summary_text 'infra-error(worktree 作成失敗)')"
+    write_last_run "infra-error" "Failed to create the worktree ($WT). Run git worktree prune, then retry"
+    notify "$(summary_text 'infra-error (worktree creation failed)')"
     echo "infra-error: worktree setup failed"
     exit 2
 fi
@@ -398,22 +399,22 @@ fi
 if $DRY_RUN; then
     printf '%s\n#EOF\n' "${TARGETS[0]}" > "$WT/build-script/support-vers"
     echo "[dry-run] main=$MAIN_SHA worktree=$WT"
-    echo "[dry-run] テスト対象: ${TARGETS[*]}"
-    echo "[dry-run] worktree の support-vers(NVR ごとに 1 件ずつ書き換えて実行。例: 1 件目):"
+    echo "[dry-run] test targets: ${TARGETS[*]}"
+    echo "[dry-run] support-vers in the worktree (rewritten per NVR; first one shown):"
     sed 's/^/    /' "$WT/build-script/support-vers"
-    [ ${#ATTENTION[@]} -gt 0 ] && echo "[dry-run] 要確認(aborted 連続): ${ATTENTION[*]}"
+    [ ${#ATTENTION[@]} -gt 0 ] && echo "[dry-run] Needs attention (aborted repeatedly): ${ATTENTION[*]}"
     exit 0
 fi
 
 mkdir -p "$RUN_DIR"
 TESTING_STARTED=true
-write_last_run "実行中" "テスト完了を待つ。進捗は ログ の run.log"
-notify "$(summary_text 'テスト開始')"
+write_last_run "running" "Wait for the test to finish. See run.log in the log directory for progress"
+notify "$(summary_text 'test started')"
 
 for nvr in "${TARGETS[@]}"; do
-    # NVR ごとのテストは数時間かかる。開始前に手動の kernel-mock.sh が始まっていないか再確認し、
-    # 始まっていたら残りは状態を書かずに延期する(mock の chroot 名は全体で共有のため)。
-    # 確認から起動までの隙(TOCTOU)は残る。
+    # A test takes hours per NVR. Check again that no manual kernel-mock.sh has started before each one, and if it
+    # has, defer the rest without writing state (mock chroot names are shared).
+    # A window (TOCTOU) between this check and the launch remains.
     if [ ${#DEFERRED[@]} -gt 0 ] || manual_mock_running; then
         DEFERRED+=("$nvr")
         continue
@@ -437,24 +438,24 @@ done
 
 if $ANY_FAILED; then
     OVERALL=failed
-    ACTION="失敗 NVR は kernel-mock.sh -d で調査し、パッチ修正が必要(failed_tests.log 参照)。修正を main にコミットすると自動で再テストされる。mock やネットワークなど基盤が原因と分かった場合は build-script/auto-check.sh --forget <NVR> で未テスト扱いに戻す"
+    ACTION="Investigate failed NVRs with kernel-mock.sh -d and fix the patches (see failed_tests.log). Committing the fix to main triggers a retest. If the cause was infrastructure (mock, network), run build-script/auto-check.sh --forget <NVR> to mark it untested"
     EXIT_CODE=1
 elif $ANY_ERROR; then
     OVERALL=error
-    ACTION="SRPM ダウンロード失敗などのインフラ要因。次回の自動実行で再試行される(手動なら --only <NVR>)"
+    ACTION="Infrastructure problem such as an SRPM download failure. It is retried on the next run (manually: --only <NVR>)"
     EXIT_CODE=2
 elif [ ${#DEFERRED[@]} -gt 0 ]; then
-    OVERALL="一部延期"
-    ACTION="手動の kernel-mock.sh が始まったため残りの NVR は延期。終了後の次回自動実行でテストされる"
+    OVERALL="partially deferred"
+    ACTION="The remaining NVRs were deferred because a manual kernel-mock.sh started. Tested on the next run after it finishes"
     EXIT_CODE=3
 else
     OVERALL=passed
-    ACTION="全 NVR パッチ適用成功。ユーザー承認後に HISTORY.md 更新→commit→tag(kernel-release)でリリース可"
+    ACTION="Patches applied to all NVRs. After user approval, release: update HISTORY.md, commit, tag (kernel-release)"
     EXIT_CODE=0
 fi
 
 write_last_run "$OVERALL" "$ACTION"
 notify "$(summary_text "$OVERALL")"
 summary_text "$OVERALL"
-echo "次のアクション: $ACTION"
+echo "Next action: $ACTION"
 exit $EXIT_CODE
