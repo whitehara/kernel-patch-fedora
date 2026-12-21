@@ -10,6 +10,10 @@
 判定ロジック:
 - セクションのテキスト行(`##`/コメント/空行)以外、行頭 `kernel-` で始まる行を NVR とみなす。
 
+## 2026-12-21 (7.3.10-1: BORE を linux-tkg 7.0.4 へ更新。7.3.10 の requeue_delayed_task 改名への追従は維持。kernel-mock.sh -t を 2 回実行し全2NVR×9フィーチャーが一度は成功。失敗は各回 1 件で、いずれも chroot 準備中の dnf5 upgrade 失敗)
+kernel-7.3.10-200.fc44
+kernel-7.3.10-300.fc45
+
 ## 2026-12-20 (7.3.10: requeue_delayed_entity の requeue_delayed_task への改名に追従し BORE を linux-tkg 7.0.3 へ更新。glitched-base と misc-additions を linux-tkg に同期、handheld の alc269.c と glitched-base の sched.h の文脈ずれ、bigscreen-beyond の drm_edid.c(上流の block_rev 追加)を修正。fc43 の候補は無し。kernel-mock.sh -t / 全2NVR×9フィーチャー成功)
 kernel-7.3.10-200.fc44
 kernel-7.3.10-300.fc45
