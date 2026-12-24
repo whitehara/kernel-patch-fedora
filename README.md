@@ -60,17 +60,19 @@ If you want to try other customized versions, check the table below and enable t
 ## Tested version (Latest versions only)
 > **BEWARE:** "tested" means just **"compilable"**, it does not mean "It completely works for your environment". Please use it at your own risk.
 
+- 7.4 patches
+  -  [kernel-7.4.0-59.fc46](https://koji.fedoraproject.org/koji/buildinfo?buildID=3172215)
 - 7.3 patches
   -  [kernel-7.3.11-300.fc45](https://koji.fedoraproject.org/koji/buildinfo?buildID=3173285)
   -  [kernel-7.3.11-200.fc44](https://koji.fedoraproject.org/koji/buildinfo?buildID=3173287)
-- 7.2 patches
-  -  [kernel-7.2.15-300.fc45](https://koji.fedoraproject.org/koji/buildinfo?buildID=3132383)
-  -  [kernel-7.2.15-200.fc44](https://koji.fedoraproject.org/koji/buildinfo?buildID=3132384)
-  -  [kernel-7.2.15-100.fc43](https://koji.fedoraproject.org/koji/buildinfo?buildID=3132385)
 
 <details>
 <summary><b>Show older tested versions (Click to expand)</b></summary>
 
+- 7.2 patches
+  -  [kernel-7.2.15-300.fc45](https://koji.fedoraproject.org/koji/buildinfo?buildID=3132383)
+  -  [kernel-7.2.15-200.fc44](https://koji.fedoraproject.org/koji/buildinfo?buildID=3132384)
+  -  [kernel-7.2.15-100.fc43](https://koji.fedoraproject.org/koji/buildinfo?buildID=3132385)
 - 7.1 patches
   -  [kernel-7.1.1-300.fc44](https://koji.fedoraproject.org/koji/buildinfo?buildID=3020935)
 - 7.0 patches
